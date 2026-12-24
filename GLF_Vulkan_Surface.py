@@ -1,8 +1,5 @@
 import glfw, vulkan
-import pydirectinput as pid
 import animations.color_change as acc
-
-pid.PAUSE = 0
 
 print(r'''Run \"glslc .\shaders\triangle.vert -o .\shaders\triangle.vert.spv\" if you want to recompile the vertex shader
 Run \"glslc .\shaders\triangle.frag -o .\shaders\triangle.frag.spv\" if you want to recompile the fragment shader.''')
@@ -14,10 +11,38 @@ print([
 
 def main():
 
-    triangle_color = [1.0, 0.0, 0.0, 1.0]       
-    i = 0
+    key_press = None
+    move_keys = ['w','a','s','d']
+    triangle_color = [1.0, 1.0, 1.0, 1.0]
+    cooldown_done_A = True
+    cooldown_done_B = True
+    positions = [
+        (-0.5, -0.5),
+        (0.5, -0.5),
+        (-0.5, 0.5),
+        (0.5, 0.5)
+    ]
 
-    def record_command_buffer(index, command_buffer, color):
+    class key_handler():
+        def __init__(self):
+            self.key = None
+            self.current_time = 0
+            self.key_dict = {90 : [3, 0, acc.color, False],
+                             88 : [3, 0, acc.tp_1, False],
+                             67 : [3, 0, acc.tp_2, False]}
+
+        def key_action(self, window, key, scancode, action, mods):
+            if key in self.key_dict and action == glfw.PRESS:
+                self.key = key
+                self.key_dict[self.key][1] = glfw.get_time()
+                self.key_dict[self.key][3] = not(self.key_dict[self.key][3])
+
+        def key_cooldown(key, begin_time, current_time, cooldown_time):
+            if (current_time - begin_time) >= cooldown_time:
+                return True
+            return False
+        
+    def record_command_buffer(index, command_buffer, color, positions):
 
         # Begin recording
         vulkan.vkBeginCommandBuffer(
@@ -61,20 +86,32 @@ def main():
             graphics_pipeline
         )
 
+        push_data = vulkan.ffi.new(
+            "float[12]",
+            [
+                *color,
+                *positions[0],
+                *positions[1],
+                *positions[2],
+                *positions[3],
+            ]
+        )
+
         # Select our graphics pipeline
         vulkan.vkCmdPushConstants(
             command_buffer,
             pipeline_layout,
-            vulkan.VK_SHADER_STAGE_FRAGMENT_BIT,
+            vulkan.VK_SHADER_STAGE_FRAGMENT_BIT |
+            vulkan.VK_SHADER_STAGE_VERTEX_BIT,
             0,
-            16,
+            48,
             vulkan.ffi.cast(
                 "void *",
-                vulkan.ffi.new("float[4]", color)
+                push_data
             )
         )
 
-        vulkan.vkCmdDraw(command_buffer, 3, 1, 0, 0)
+        vulkan.vkCmdDraw(command_buffer, 4, 1, 0, 0)
 
         # Finish the render pass
         vulkan.vkCmdEndRenderPass(command_buffer)
@@ -119,7 +156,8 @@ def main():
         record_command_buffer(
             image_index,
             command_buffers[image_index],
-            triangle_color
+            triangle_color,
+            positions
         )
 
         # Tell the GPU which recorded commands to execute.
@@ -678,7 +716,7 @@ Number of Images: {len(swapchain_images)}''')
 
         input_assembly_info = vulkan.VkPipelineInputAssemblyStateCreateInfo(
             sType=vulkan.VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-            topology=vulkan.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+            topology=vulkan.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP,
             primitiveRestartEnable=False
         )
 
@@ -757,9 +795,10 @@ Number of Images: {len(swapchain_images)}''')
         print("Dynamic viewport and scissor state configured!")
 
         push_constant_range = vulkan.VkPushConstantRange(
-            stageFlags=vulkan.VK_SHADER_STAGE_FRAGMENT_BIT,
+            stageFlags=vulkan.VK_SHADER_STAGE_FRAGMENT_BIT |
+                vulkan.VK_SHADER_STAGE_VERTEX_BIT,
             offset=0,
-            size=16
+            size=48
         )
 
         print("Push constant range created!")
@@ -887,7 +926,7 @@ Number of Images: {len(swapchain_images)}''')
         print("Render pass begin information configured!")
 
         for index, command_buffer in enumerate(command_buffers):
-            record_command_buffer(index, command_buffer, triangle_color)
+            record_command_buffer(index, command_buffer, triangle_color, positions)
 
         print("Recorded drawing commands into all command buffers!")
 
@@ -932,21 +971,28 @@ Number of Images: {len(swapchain_images)}''')
             "vkQueuePresentKHR"
         )
 
-        print("Swapchain rendering functions loaded!")
+        print("Swapchan rendering functions loaded!")
 
         print("Start rendering loop...")
+
+        key = key_handler()
+        
+        glfw.set_key_callback(window, key.key_action)
 
         while not glfw.window_should_close(window):
             glfw.poll_events()
 
-            # --- Handle keydown --- 
-            if glfw.get_key(window, glfw.KEY_A) and not acc.call_color:
-                begin = glfw.get_time()
-                acc.call_color = True
+            key.current_time = glfw.get_time()
 
-            if acc.call_color:
-                acc.color(begin, glfw.get_time(), triangle_color)
-            
+            if key.key_dict[90][3]:
+                key.key_dict[90][2](key.key_dict[90][1], key.current_time, triangle_color) 
+            if key.key_dict[88][3]:
+                key.key_dict[88][2](key.key_dict[88][1], key.current_time, positions)
+            if key.key_dict[67][3]:
+                key.key_dict[67][2](key.key_dict[67][1], key.current_time, positions)
+
+
+
             draw_frame()
 
         print("Window closed.")
